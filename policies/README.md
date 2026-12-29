@@ -1,5 +1,3 @@
-
-
 # Compliance policies (OPA / Rego)
 
 These policies check a Terraform plan against NIST 800-53 controls before anything is built. Each rule turns a written control into code that a machine runs the same way every time, and each violation message names the resource, the control, and the fix.
@@ -17,17 +15,33 @@ The control IDs are cloud-portable, but the rules are not: a rule written for GC
 | `cm6_required_tags.rego` | GCP | CM-6 | medium | Add the four required labels (`project`, `environment`, `managed_by`, `compliance_scope`) to the resource. |
 | `cm6_required_tags_aws.rego` | AWS | CM-6 | medium | Add the missing tags (`Project`, `Environment`, `ManagedBy`, `ComplianceScope`) or use provider `default_tags`. |
 
-## Supported controls
+## Enforced controls (AWS, at the merge into `main`)
 
-- **SC-28 (Protection of Information at Rest):** flags any GCS bucket without a customer-managed encryption key, and any S3 bucket without a matching encryption configuration.
-- **AC-3 (Access Enforcement):** flags any GCS or S3 bucket that does not block all public access to the bucket. On GCP, it also flags firewall rules that open port 22 or 3389 to the internet.
-- **CM-6 (Configuration Settings):** flags any resource that is missing one or more of the four required labels (GCP) or tags (AWS).
+- **SC-28 (Protection of Information at Rest):** flags any S3 bucket without a matching encryption configuration.
+- **AC-3 (Access Enforcement):** flags any S3 bucket that does not block all public access to the bucket.
+- **CM-6 (Configuration Settings):** flags any resource missing one or more of the four required tags.
+
+These are enforced by the `grc-gate` workflow and a branch protection rule on `main` that requires the gate to pass, with no admin bypass.
+
+## Supported controls (GCP)
+
+The GCP versions of SC-28, AC-3 and CM-6 run by hand with `opa test` and `opa eval`. The CI gate does not run them yet.
 
 ## The gate
 
-`scripts/policy-gate.sh` runs the AWS policies against a saved Terraform plan and exits non-zero on any violation. This lab builds the gate mechanism and the trigger conditions: the gate fires on a broken plan and passes a compliant one.
+`.github/workflows/grc-gate.yml` runs on every pull request into `main`. It plans the Terraform, runs the three AWS policies with Conftest, and runs a tfsec scan that fails on high or critical findings. One tfsec check is excluded on purpose, with the reason recorded in `terraform/primitives/compliant-s3/.tfsec/config.yml`.
 
-The gate does not block a deployment yet. A non-compliant plan can still be applied, because nothing acts on the gate's exit code. The block comes when CI runs the gate on every pull request (Lab 4.3).
+A failed check is a blocked merge, not a blocked commit. Bad code can still be committed and pushed to a branch, but it cannot be merged into `main` until a new commit fixes it. The bad commit and the fix both stay in the pull request history.
+
+Every run, pass or fail, uploads an evidence artifact: `plan.json`, `plan.txt`, `conftest-results.json` and `tfsec.sarif`.
+
+`scripts/policy-gate.sh` runs the same three AWS policies locally against a saved plan.
+
+## What it can't do yet
+
+- **Keep evidence past 90 days.** GitHub deletes the evidence artifact after 90 days. Long-term storage in the Object Lock evidence vault comes in Lab 4.4.
+- **Stop a direct deploy to AWS.** The gate stops merges into `main` on GitHub. It cannot stop someone who runs `terraform apply` straight to AWS from a laptop. Running Conftest by hand first does not help here: someone trying to go around the gate would not run it.
+- **Check other Terraform folders.** The gate only checks `terraform/primitives/compliant-s3`.
 
 ## How to run
 
@@ -35,8 +49,8 @@ Run the unit tests:
 
     opa test -v policies/
 
-Run the gate against a workspace that has a saved `tfplan`:
+Run the gate locally against a workspace that has a saved `tfplan`:
 
     bash scripts/policy-gate.sh --workspace <path-to-terraform-folder>
 
-`policy-gate: PASS` means the plan is compliant with all three controls. `policy-gate: FAIL` means at least one control failed; details are in `evidence/lab-3-4/conftest-results.json`.
+In CI, the gate runs on its own when a pull request into `main` is opened or updated.

@@ -144,7 +144,7 @@ jobs:
         with:
           name: grc-evidence-${{ github.run_id }}
           path: |
-	    evidence/lab-4-3/
+            evidence/lab-4-3/
             evidence/lab-4-4/
           retention-days: 90
 
